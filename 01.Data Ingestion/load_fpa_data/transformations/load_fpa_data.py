@@ -38,10 +38,13 @@ def create_fpa_scenarios():
         F.col("coa_meta.legal_entity_name").alias("legal_entity_name")
     ).distinct()
 
-    # Generate quarters from Jan 2023 (Q1 2023) through Oct 2025 (Q4 2025)
+    # Generate quarters from Jan 2023 (Q1 2023) through the current quarter
     quarters_data = []
     start_date = datetime(2023, 1, 1)
-    end_date = datetime(2025, 10, 1)
+    today = datetime.today()
+    current_year = today.year
+    current_quarter = (today.month - 1) // 3 + 1
+    end_date = datetime(current_year, (current_quarter - 1) * 3 + 1, 1)
 
     current_date = start_date
     while current_date <= end_date:

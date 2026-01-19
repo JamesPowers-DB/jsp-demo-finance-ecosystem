@@ -12,6 +12,7 @@ from dateutil.relativedelta import relativedelta
 from calendar import monthrange
 
 # COMMAND ----------
+
 # ============================================================================
 # ACCOUNT TYPE CLASSIFICATION
 # ============================================================================
@@ -39,6 +40,7 @@ def get_normal_balance(account_type_col):
 
 
 # COMMAND ----------
+
 # ============================================================================
 # GENERATE MONTHLY TRIAL BALANCE 
 # ============================================================================
@@ -55,7 +57,9 @@ def load_fact_gl_trial_balances():
     """
 
     start_date='2023-10-01'
-    end_date='2025-09-30'
+    end_date = datetime.today().replace(day=1)
+    end_date = end_date + relativedelta(months=3 - ((end_date.month - 1) % 3)) - relativedelta(days=1)
+    end_date = end_date.strftime('%Y-%m-%d')
     
     start = datetime.strptime(start_date, '%Y-%m-%d')
     end = datetime.strptime(end_date, '%Y-%m-%d')
