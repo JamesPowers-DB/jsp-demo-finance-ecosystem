@@ -16,7 +16,7 @@
         "  ,MEASURE(variance_amount) AS total_variance\n",
         "  ,MEASURE(variance_percent) AS budget_utilization\n",
         "FROM main.finance_lakehouse.metric_planning \n",
-        "WHERE fiscal_quarter_name = 'FY2025Q3'\n",
+        "WHERE fiscal_quarter_name = 'FY2025Q4'\n",
         "GROUP BY ALL"
       ]
     },
@@ -53,7 +53,7 @@
         "  ,SUM(salary_amount) AS total_salary\n",
         "  ,SUM(salary_amount) / SUM(actual_amount) AS headcount_percentage\n",
         "FROM main.finance_lakehouse.fact_fpa_actuals\n",
-        "WHERE fiscal_quarter_name = 'FY2025Q3'\n",
+        "WHERE fiscal_quarter_name = 'FY2025Q4'\n",
         "GROUP BY ALL "
       ]
     },
@@ -301,7 +301,7 @@
                 "title": "Recent Full Quarter Budget ($)",
                 "showTitle": true,
                 "showDescription": true,
-                "description": "Sum of Recent Full quarter (FY2025 Q3) budgeted amounts."
+                "description": "Sum of Recent Full quarter budgeted amounts."
               }
             }
           },
@@ -352,7 +352,7 @@
                 "title": "Recent Full Forecast YTD ($)",
                 "showTitle": true,
                 "showDescription": true,
-                "description": "Sum of the Recent Full quarter (FY2025 Q3) forecasted amounts."
+                "description": "Sum of the Recent Full quarter forecasted amounts."
               }
             }
           },
@@ -1485,7 +1485,7 @@
                 "title": "Recent Full Quarter Actuals ($)",
                 "showTitle": true,
                 "showDescription": true,
-                "description": "Sum of Recent Full Quarter (FY2025 Q3) actual spending."
+                "description": "Sum of Recent Full Quarter actual spending."
               }
             }
           },
@@ -1567,7 +1567,7 @@
                 "showTitle": true,
                 "title": "Spend Breakdown",
                 "showDescription": true,
-                "description": "Recent Quarter (FY2025 Q3) Actuals Breakdown"
+                "description": "Recent Quarter Actuals Breakdown"
               },
               "mark": {
                 "layout": "group"
