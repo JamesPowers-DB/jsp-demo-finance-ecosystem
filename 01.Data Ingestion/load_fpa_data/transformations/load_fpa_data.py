@@ -1,11 +1,13 @@
 
 from pyspark import pipelines as dp
 from pyspark.sql import functions as F
-from pyspark.sql.types import StringType, DecimalType, IntegerType, DateType
+from pyspark.sql.types import StringType, DecimalType, IntegerType, DateType, DoubleType
 from datetime import datetime
 
-catalog = 'main'
-schema = 'finance_lakehouse'
+# Read catalog/schema from pipeline `configuration:` block (set in databricks.yml)
+# with fallbacks for interactive / dev runs.
+catalog = spark.conf.get('demo.catalog', 'main')
+schema = spark.conf.get('demo.schema', 'finance_lakehouse')
 
 
 ############################################################
@@ -246,15 +248,35 @@ def create_fpa_actuals():
 
 @dp.table(
     name="fact_fpa_budgets",
-    comment="FPA budgets fact table - budgets are based on actuals with random variance, current quarter is 8% higher than previous quarter",
+    comment="FPA budgets fact table - budgets reflect imperfect forecasting: each quarter's budget is prior-quarter actuals scaled by the trend-continuation assumption available at budget-setting time. Variance emerges naturally at macro turning points.",
 )
 def create_fpa_budgets():
     """
-    Create FPA budgets table with typical columns for FPA budgets.
-    For past quarters: budgets are generated with random variance from actuals.
-    For current quarter: budget is 8% higher than the previous quarter's budget.
+    Budgets model imperfect forecasting:
+      budget[N] = actuals[N-1] * (gdp_growth_idx[N-1] / gdp_growth_idx[N-2]) * (1 + small_noise)
+
+    The forecaster at the end of quarter N-1 assumes the recent trend continues. When
+    the real economy turns (e.g. 2024 H1 downturn, 2025 H1 rebound), the budget misses
+    and variance appears naturally — no hardcoded shocks required.
+
+    For the first two quarters per scenario (where lags aren't available) the budget
+    defaults to actuals with small noise — same grain, no structural variance.
     """
+    from pyspark.sql import Window
+
     actuals_df = spark.table("fact_fpa_actuals")
+
+    # Aggregate the macro environment (monthly) to quarterly gdp_growth_idx and lag it
+    macro_monthly = spark.read.table(f"{catalog}.{schema}.dim_macro_environment")
+    macro_window = Window.orderBy("fiscal_year", "fiscal_quarter")
+    macro_qtr = (
+        macro_monthly
+        .groupBy("fiscal_year", "fiscal_quarter", "fiscal_quarter_name")
+        .agg(F.avg("gdp_growth_idx").alias("gdp_growth_idx"))
+        .withColumn("prev_gdp", F.lag("gdp_growth_idx", 1).over(macro_window))
+        .withColumn("prev_prev_gdp", F.lag("gdp_growth_idx", 2).over(macro_window))
+        .select("fiscal_quarter_name", "gdp_growth_idx", "prev_gdp", "prev_prev_gdp")
+    )
 
     budgets_df = actuals_df.select(
         F.col("scenario_key"),
@@ -267,69 +289,40 @@ def create_fpa_budgets():
         F.col("fiscal_quarter_name"),
         F.col("actual_amount"),
         F.col("currency")
+    ).join(macro_qtr, on="fiscal_quarter_name", how="left")
+
+    # Lag actuals per scenario
+    scenario_window = Window.partitionBy("cost_center_id", "legal_entity_id").orderBy("fiscal_year", "fiscal_quarter")
+    budgets_df = budgets_df.withColumn(
+        "prev_actual", F.lag("actual_amount", 1).over(scenario_window)
     )
 
-    # Get current date and fiscal period
-    current_date = F.current_date()
-    budgets_df = budgets_df.withColumn("current_date", current_date)
-    budgets_df = budgets_df.withColumn("current_year", F.year(current_date))
-    budgets_df = budgets_df.withColumn("current_quarter", F.quarter(current_date))
-
-    # Determine if this is the current quarter
+    # Trend-continuation assumption: ratio of gdp[N-1] / gdp[N-2].
+    # If recent trend was growth, assume growth continues; if decline, assume decline continues.
+    # Fallback to 1.0 when prev_prev_gdp is null (first quarter of history).
     budgets_df = budgets_df.withColumn(
-        "is_future_quarter",
-        ((F.col("fiscal_year") == F.col("current_year")) & (F.col("fiscal_quarter") == F.col("current_quarter"))) 
-        | (F.col("fiscal_year") > F.col("current_year"))
-    )
-
-    # Calculate quarter start and end dates for percent complete calculation
-    budgets_df = budgets_df.withColumn(
-        "quarter_start_date",
-        F.make_date(
-            F.col("fiscal_year"),
-            ((F.col("fiscal_quarter") - 1) * 3 + 1).cast(IntegerType()),
-            F.lit(1)
-        )
-    ).withColumn(
-        "quarter_end_date",
-        F.last_day(F.make_date(
-            F.col("fiscal_year"),
-            (F.col("fiscal_quarter") * 3).cast(IntegerType()),
-            F.lit(1)
-        ))
-    )
-
-    # For past quarters: apply random variance between -0.20 and 0.30 (20% lower to 30% higher)
-    # Special case: 2024 Q4 should be 15% lower than actuals
-    budgets_df = budgets_df.withColumn(
-        "variance_factor",
+        "trend_factor",
         F.when(
-            (F.col("fiscal_year") == 2024) & (F.col("fiscal_quarter") == 2),
-            F.lit(0.85)  # 15% lower than actuals
-        ).otherwise(
-            F.lit(1.0) + (F.rand() * 0.50 - 0.20)
-        )
-    ).withColumn(
-        "budget_amount_base",
-        (F.col("actual_amount") * F.col("variance_factor")).cast(DecimalType(18, 2))
+            F.col("prev_prev_gdp").isNotNull() & (F.col("prev_prev_gdp") != 0),
+            F.col("prev_gdp") / F.col("prev_prev_gdp")
+        ).otherwise(F.lit(1.0))
     )
 
-    # Create a window to get previous quarter's budget for each cost center/legal entity
-    from pyspark.sql import Window
-    window_spec = Window.partitionBy("cost_center_id", "legal_entity_id").orderBy("fiscal_year", "fiscal_quarter")
-
+    # Small forecasting noise (±3%), simulates judgment error at budget-setting time
     budgets_df = budgets_df.withColumn(
-        "prev_quarter_budget",
-        F.lag("budget_amount_base", 1).over(window_spec)
+        "forecast_noise", F.lit(1.0) + (F.rand(seed=7) * 0.06 - 0.03)
     )
 
-    # For current quarter: use 8% higher than previous quarter, else use base calculation
+    # budget = prev_actual * trend_factor * forecast_noise
+    # When prev_actual is null (first quarter), fall back to current actual * noise
     budgets_df = budgets_df.withColumn(
         "budget_amount",
         F.when(
-            F.col("is_future_quarter") & F.col("prev_quarter_budget").isNotNull(),
-            (F.col("prev_quarter_budget") * 1.08).cast(DecimalType(18, 2))
-        ).otherwise(F.col("budget_amount_base"))
+            F.col("prev_actual").isNotNull(),
+            (F.col("prev_actual") * F.col("trend_factor") * F.col("forecast_noise")).cast(DecimalType(18, 2))
+        ).otherwise(
+            (F.col("actual_amount") * F.col("forecast_noise")).cast(DecimalType(18, 2))
+        )
     )
 
     # Calculate variance
@@ -385,16 +378,35 @@ def create_fpa_budgets():
 
 @dp.table(
     name="fact_fpa_forecasts",
-    comment="FPA forecasts fact table - forecasts are based on budget data with variance",
+    comment="FPA forecasts fact table - forecasts blend the budget with a mid-quarter re-read of realized macro conditions. Tracks closer to actuals than budgets do, especially at macro turning points.",
 )
 def create_fpa_forecasts():
     """
-    Create FPA forecasts table with typical columns for FPA forecasts.
-    Forecasts are generated based on budget amounts with random variance applied.
-    """
-    budgets_df = spark.table("fact_fpa_budgets")
+    Forecast = 0.5 * budget + 0.5 * (prev_actual * realized_gdp_factor(N)) * noise
 
-    # Generate random variance between -0.15 and 0.25 (15% lower to 25% higher than budget)
+    By mid-quarter the forecaster has seen partial realized data for quarter N.
+    Blending with prev_actual * (gdp[N] / gdp[N-1]) pulls the forecast toward the
+    true macro regime, so when the budget misses a turning point (e.g. 2024 H1
+    downturn) the forecast catches some of it — budget variance > forecast variance.
+    """
+    from pyspark.sql import Window
+
+    budgets_df = spark.table("fact_fpa_budgets")
+    actuals_df = spark.table("fact_fpa_actuals").select(
+        "cost_center_id", "legal_entity_id", "fiscal_year", "fiscal_quarter", "actual_amount"
+    )
+
+    # Aggregate macro to quarterly and lag
+    macro_monthly = spark.read.table(f"{catalog}.{schema}.dim_macro_environment")
+    macro_window = Window.orderBy("fiscal_year", "fiscal_quarter")
+    macro_qtr = (
+        macro_monthly
+        .groupBy("fiscal_year", "fiscal_quarter", "fiscal_quarter_name")
+        .agg(F.avg("gdp_growth_idx").alias("gdp_growth_idx"))
+        .withColumn("prev_gdp", F.lag("gdp_growth_idx", 1).over(macro_window))
+        .select("fiscal_quarter_name", "gdp_growth_idx", "prev_gdp")
+    )
+
     forecasts_df = budgets_df.select(
         F.col("scenario_key"),
         F.col("cost_center_id"),
@@ -406,21 +418,52 @@ def create_fpa_forecasts():
         F.col("fiscal_quarter_name"),
         F.col("budget_amount"),
         F.col("currency")
+    ).join(
+        actuals_df,
+        on=["cost_center_id", "legal_entity_id", "fiscal_year", "fiscal_quarter"],
+        how="left"
+    ).join(macro_qtr, on="fiscal_quarter_name", how="left")
+
+    # prev_actual per scenario
+    scenario_window = Window.partitionBy("cost_center_id", "legal_entity_id").orderBy("fiscal_year", "fiscal_quarter")
+    forecasts_df = forecasts_df.withColumn(
+        "prev_actual", F.lag("actual_amount", 1).over(scenario_window)
     )
 
-    # Apply random variance: forecast = budget * (1 + random(-0.15, 0.25))
+    # Realized mid-quarter signal: prev_actual scaled by realized QoQ macro change
     forecasts_df = forecasts_df.withColumn(
-        "variance_factor",
-        F.lit(1.0) + (F.rand() * 0.40 - 0.15)  # Random between -0.15 and 0.25
+        "realized_factor",
+        F.when(
+            F.col("prev_gdp").isNotNull() & (F.col("prev_gdp") != 0),
+            F.col("gdp_growth_idx") / F.col("prev_gdp")
+        ).otherwise(F.lit(1.0))
     ).withColumn(
+        "realized_signal",
+        F.when(
+            F.col("prev_actual").isNotNull(),
+            F.col("prev_actual") * F.col("realized_factor")
+        ).otherwise(F.col("budget_amount").cast(DoubleType()))
+    )
+
+    # Small mid-quarter forecasting noise (±2%)
+    forecasts_df = forecasts_df.withColumn(
+        "forecast_noise", F.lit(1.0) + (F.rand(seed=11) * 0.04 - 0.02)
+    )
+
+    # 50/50 blend of budget and realized signal
+    forecasts_df = forecasts_df.withColumn(
         "forecast_amount",
-        (F.col("budget_amount") * F.col("variance_factor")).cast(DecimalType(18, 2))
+        ((F.col("budget_amount") * 0.5 + F.col("realized_signal") * 0.5)
+         * F.col("forecast_noise")).cast(DecimalType(18, 2))
     ).withColumn(
         "variance_to_budget",
         (F.col("forecast_amount") - F.col("budget_amount")).cast(DecimalType(18, 2))
     ).withColumn(
         "variance_to_budget_percent",
-        (F.col("variance_to_budget") / F.col("budget_amount") * 100).cast(DecimalType(10, 2))
+        F.when(
+            F.col("budget_amount") != 0,
+            (F.col("variance_to_budget") / F.col("budget_amount") * 100).cast(DecimalType(10, 2))
+        ).otherwise(F.lit(0).cast(DecimalType(10, 2)))
     )
 
     # Add typical forecast columns
