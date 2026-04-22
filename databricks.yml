@@ -7,7 +7,31 @@ include:
   - resources/*.yml
   - resources/*/*.yml
 
+# ---------------------------------------------------------------------------
+# Variables — override per target below or at CLI with `--var catalog_name=…`.
+# The catalog MUST exist before `bundle deploy` (Databricks catalog creation
+# usually requires privileges the bundle doesn't have). The schema is created
+# by the bundle itself via resources.schemas.finance_lakehouse.
+# ---------------------------------------------------------------------------
+variables:
+  catalog_name:
+    description: "Unity Catalog name. Must pre-exist; bundle does not create catalogs."
+    default: "main"
+  schema_name:
+    description: "Schema / database within the catalog. Created by the bundle."
+    default: "finance_lakehouse"
+
 resources:
+  # Ensures the schema exists at `bundle deploy` time, before any pipelines are
+  # registered against it. Safe to leave across re-deploys (CREATE IF NOT EXISTS
+  # semantics). WARNING: `bundle destroy` will drop this schema and ALL tables
+  # inside it — do not destroy against a shared workspace.
+  schemas:
+    finance_lakehouse:
+      catalog_name: ${var.catalog_name}
+      name: ${var.schema_name}
+      comment: "Finance demo ecosystem — managed by the demo-finance-ecosystem bundle"
+
   pipelines:
     load_accounting_data:
         name: load_accounting_data
@@ -19,10 +43,13 @@ resources:
         development: false
         photon: true
         channel: CURRENT
-        catalog: main
-        schema: finance_lakehouse
+        catalog: ${var.catalog_name}
+        schema: ${var.schema_name}
+        configuration:
+          demo.catalog: ${var.catalog_name}
+          demo.schema: ${var.schema_name}
         root_path: /Workspace/Users/james.powers@databricks.com/demo-finance-ecosystem/01.Data Ingestion/load_accounting_data
-    
+
     load_fpa_data:
         name: load_fpa_data
         libraries:
@@ -33,8 +60,11 @@ resources:
         development: false
         photon: true
         channel: CURRENT
-        catalog: main
-        schema: finance_lakehouse
+        catalog: ${var.catalog_name}
+        schema: ${var.schema_name}
+        configuration:
+          demo.catalog: ${var.catalog_name}
+          demo.schema: ${var.schema_name}
         root_path: /Workspace/Users/james.powers@databricks.com/demo-finance-ecosystem/01.Data Ingestion/load_fpa_data
 
     load_gl_data:
@@ -47,8 +77,11 @@ resources:
         development: false
         photon: true
         channel: CURRENT
-        catalog: main
-        schema: finance_lakehouse
+        catalog: ${var.catalog_name}
+        schema: ${var.schema_name}
+        configuration:
+          demo.catalog: ${var.catalog_name}
+          demo.schema: ${var.schema_name}
         root_path: /Workspace/Users/james.powers@databricks.com/demo-finance-ecosystem/01.Data Ingestion/load_gl_data
 
     load_hr_data:
@@ -61,8 +94,11 @@ resources:
         development: false
         photon: true
         channel: CURRENT
-        catalog: main
-        schema: finance_lakehouse
+        catalog: ${var.catalog_name}
+        schema: ${var.schema_name}
+        configuration:
+          demo.catalog: ${var.catalog_name}
+          demo.schema: ${var.schema_name}
         root_path: /Workspace/Users/james.powers@databricks.com/demo-finance-ecosystem/01.Data Ingestion/load_hr_data
 
     load_legal_data:
@@ -75,8 +111,11 @@ resources:
         development: false
         photon: true
         channel: CURRENT
-        catalog: main
-        schema: finance_lakehouse
+        catalog: ${var.catalog_name}
+        schema: ${var.schema_name}
+        configuration:
+          demo.catalog: ${var.catalog_name}
+          demo.schema: ${var.schema_name}
         root_path: /Workspace/Users/james.powers@databricks.com/demo-finance-ecosystem/01.Data Ingestion/load_legal_data
 
     load_purchasing_data:
@@ -89,8 +128,11 @@ resources:
         development: false
         photon: true
         channel: CURRENT
-        catalog: main
-        schema: finance_lakehouse
+        catalog: ${var.catalog_name}
+        schema: ${var.schema_name}
+        configuration:
+          demo.catalog: ${var.catalog_name}
+          demo.schema: ${var.schema_name}
         root_path: /Workspace/Users/james.powers@databricks.com/demo-finance-ecosystem/01.Data Ingestion/load_purchasing_data
 
     load_revenue_data:
@@ -103,8 +145,11 @@ resources:
         development: false
         photon: true
         channel: CURRENT
-        catalog: main
-        schema: finance_lakehouse
+        catalog: ${var.catalog_name}
+        schema: ${var.schema_name}
+        configuration:
+          demo.catalog: ${var.catalog_name}
+          demo.schema: ${var.schema_name}
         root_path: /Workspace/Users/james.powers@databricks.com/demo-finance-ecosystem/01.Data Ingestion/load_revenue_data
 
     load_third_party_data:
@@ -117,84 +162,135 @@ resources:
         development: false
         photon: true
         channel: CURRENT
-        catalog: main
-        schema: finance_lakehouse
+        catalog: ${var.catalog_name}
+        schema: ${var.schema_name}
+        configuration:
+          demo.catalog: ${var.catalog_name}
+          demo.schema: ${var.schema_name}
         root_path: /Workspace/Users/james.powers@databricks.com/demo-finance-ecosystem/01.Data Ingestion/load_third_party_data
-              
+
   jobs:
     fin_demo_gen_fake_data:
       name: fin_demo_gen_fake_data
+      # Each notebook task below passes catalog/schema as base_parameters, which
+      # the notebooks read via dbutils.widgets (with 'main' / 'finance_lakehouse'
+      # fallbacks when run interactively).
       tasks:
         - task_key: create_catalog_schemas
           notebook_task:
             notebook_path: /Workspace/Users/james.powers@databricks.com/demo-finance-ecosystem/00.Data Generation/00_create_catalog
             source: WORKSPACE
-        - task_key: run_coa_hier
+            base_parameters:
+              catalog: ${var.catalog_name}
+              schema: ${var.schema_name}
+        - task_key: run_macro_gen
           depends_on:
             - task_key: create_catalog_schemas
           notebook_task:
+            notebook_path: /Workspace/Users/james.powers@databricks.com/demo-finance-ecosystem/00.Data Generation/00a_generate_macro_environment
+            source: WORKSPACE
+            base_parameters:
+              catalog: ${var.catalog_name}
+              schema: ${var.schema_name}
+        - task_key: run_coa_hier
+          depends_on:
+            - task_key: run_macro_gen
+          notebook_task:
             notebook_path: /Workspace/Users/james.powers@databricks.com/demo-finance-ecosystem/00.Data Generation/01_generate_coa_hierarchy
             source: WORKSPACE
+            base_parameters:
+              catalog: ${var.catalog_name}
+              schema: ${var.schema_name}
         - task_key: run_employee_gen
           depends_on:
             - task_key: run_coa_hier
           notebook_task:
             notebook_path: /Workspace/Users/james.powers@databricks.com/demo-finance-ecosystem/00.Data Generation/03_generate_employee_data
             source: WORKSPACE
+            base_parameters:
+              catalog: ${var.catalog_name}
+              schema: ${var.schema_name}
         - task_key: run_third_party_gen
           depends_on:
             - task_key: run_coa_hier
           notebook_task:
             notebook_path: /Workspace/Users/james.powers@databricks.com/demo-finance-ecosystem/00.Data Generation/02a_generate_third_parties
             source: WORKSPACE
+            base_parameters:
+              catalog: ${var.catalog_name}
+              schema: ${var.schema_name}
         - task_key: run_customer_gen
           depends_on:
             - task_key: run_third_party_gen
           notebook_task:
             notebook_path: /Workspace/Users/james.powers@databricks.com/demo-finance-ecosystem/00.Data Generation/02b_generate_customers
             source: WORKSPACE
+            base_parameters:
+              catalog: ${var.catalog_name}
+              schema: ${var.schema_name}
         - task_key: run_outbound_contract_gen
           depends_on:
             - task_key: run_customer_gen
           notebook_task:
             notebook_path: /Workspace/Users/james.powers@databricks.com/demo-finance-ecosystem/00.Data Generation/04a_generate_outbound_contracts
             source: WORKSPACE
+            base_parameters:
+              catalog: ${var.catalog_name}
+              schema: ${var.schema_name}
         - task_key: run_rev_trx_gen
           depends_on:
             - task_key: run_outbound_contract_gen
           notebook_task:
             notebook_path: /Workspace/Users/james.powers@databricks.com/demo-finance-ecosystem/00.Data Generation/04c_generate_rev_transactions
             source: WORKSPACE
+            base_parameters:
+              catalog: ${var.catalog_name}
+              schema: ${var.schema_name}
         - task_key: run_rev_bill_gen
           depends_on:
             - task_key: run_rev_trx_gen
           notebook_task:
             notebook_path: /Workspace/Users/james.powers@databricks.com/demo-finance-ecosystem/00.Data Generation/04d_generate_revenue_billing
             source: WORKSPACE
+            base_parameters:
+              catalog: ${var.catalog_name}
+              schema: ${var.schema_name}
         - task_key: run_supplier_gen
           depends_on:
             - task_key: run_third_party_gen
           notebook_task:
             notebook_path: /Workspace/Users/james.powers@databricks.com/demo-finance-ecosystem/00.Data Generation/02c_generate_suppliers
             source: WORKSPACE
+            base_parameters:
+              catalog: ${var.catalog_name}
+              schema: ${var.schema_name}
         - task_key: run_inbound_contract_gen
           depends_on:
             - task_key: run_supplier_gen
           notebook_task:
             notebook_path: /Workspace/Users/james.powers@databricks.com/demo-finance-ecosystem/00.Data Generation/05a_generate_inbound_contracts
             source: WORKSPACE
+            base_parameters:
+              catalog: ${var.catalog_name}
+              schema: ${var.schema_name}
         - task_key: run_purchase_gen
           depends_on:
             - task_key: run_inbound_contract_gen
           notebook_task:
             notebook_path: /Workspace/Users/james.powers@databricks.com/demo-finance-ecosystem/00.Data Generation/05b_generate_purchase_orders
             source: WORKSPACE
+            base_parameters:
+              catalog: ${var.catalog_name}
+              schema: ${var.schema_name}
         - task_key: run_spend_invoice_gen
           depends_on:
             - task_key: run_purchase_gen
           notebook_task:
             notebook_path: /Workspace/Users/james.powers@databricks.com/demo-finance-ecosystem/00.Data Generation/05c_generate_spend_invoices
             source: WORKSPACE
+            base_parameters:
+              catalog: ${var.catalog_name}
+              schema: ${var.schema_name}
       queue:
         enabled: true
       performance_target: PERFORMANCE_OPTIMIZED
@@ -202,32 +298,47 @@ resources:
 
     build_finance_lakehouse:
       name: build_finance_lakehouse
+      # Dependency graph derived from actual cross-pipeline reads:
+      #   accounting (raw_coa_hierarchy)  and  third_party (dim_third_party)  are the roots.
+      #   legal joins both -> purchasing & revenue depend on legal + accounting + third_party.
+      #   gl depends on purchasing + revenue; fpa depends on hr + purchasing.
       tasks:
         - task_key: gen_fin_demo_cat_schema
           notebook_task:
             notebook_path: /Workspace/Users/james.powers@databricks.com/demo-finance-ecosystem/01.Data Ingestion/00_create_schemas
             source: WORKSPACE
+            base_parameters:
+              catalog: ${var.catalog_name}
+              schema: ${var.schema_name}
         - task_key: load_accounting_datasets
           depends_on:
             - task_key: gen_fin_demo_cat_schema
           pipeline_task:
             pipeline_id: ${resources.pipelines.load_accounting_data.id}
             full_refresh: false
+        - task_key: load_third_party_datasets
+          depends_on:
+            - task_key: gen_fin_demo_cat_schema
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.load_third_party_data.id}
+            full_refresh: false
         - task_key: load_hr_datasets
           depends_on:
-            - task_key: load_accounting_datasets
+            - task_key: gen_fin_demo_cat_schema
           pipeline_task:
             pipeline_id: ${resources.pipelines.load_hr_data.id}
             full_refresh: false
         - task_key: load_legal_datasets
           depends_on:
-            - task_key: load_hr_datasets
+            - task_key: load_accounting_datasets
+            - task_key: load_third_party_datasets
           pipeline_task:
             pipeline_id: ${resources.pipelines.load_legal_data.id}
             full_refresh: false
         - task_key: load_purchasing_datasets
           depends_on:
             - task_key: load_accounting_datasets
+            - task_key: load_third_party_datasets
             - task_key: load_legal_datasets
           pipeline_task:
             pipeline_id: ${resources.pipelines.load_purchasing_data.id}
@@ -235,6 +346,7 @@ resources:
         - task_key: load_revenue_datasets
           depends_on:
             - task_key: load_accounting_datasets
+            - task_key: load_third_party_datasets
             - task_key: load_legal_datasets
           pipeline_task:
             pipeline_id: ${resources.pipelines.load_revenue_data.id}
@@ -245,12 +357,6 @@ resources:
             - task_key: load_revenue_datasets
           pipeline_task:
             pipeline_id: ${resources.pipelines.load_gl_data.id}
-            full_refresh: false
-        - task_key: load_third_party_datasets
-          depends_on:
-            - task_key: gen_fin_demo_cat_schema
-          pipeline_task:
-            pipeline_id: ${resources.pipelines.load_third_party_data.id}
             full_refresh: false
         - task_key: load_fpa_datasets
           depends_on:
@@ -267,6 +373,17 @@ resources:
 
 targets:
 
+  # The 'dev' target — used for local iteration / test workspace.
+  # Auth is via the Databricks CLI profile 'aws-e2-demo-west'.
+  dev:
+    mode: development
+    default: true
+    workspace:
+      profile: aws-e2-demo-field-eng
+    variables:
+      catalog_name: main
+      schema_name: finance_lakehouse
+
   # The 'prod' target, used for production deployment.
   prod:
     mode: production
@@ -278,3 +395,6 @@ targets:
       # This runs as james.powers@databricks.com in production. We could also use a service principal here,
       # see https://docs.databricks.com/dev-tools/bundles/permissions.html.
       user_name: james.powers@databricks.com
+    variables:
+      catalog_name: main
+      schema_name: finance_lakehouse
