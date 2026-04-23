@@ -61,7 +61,7 @@
 - [x] Added `run_macro_gen` task between `create_catalog_schemas` and `run_coa_hier`; downstream gens transitively depend on it.
 - [x] Audited paths: all 13 generation notebooks wired, all 8 pipelines matched, orphan-free.
 - [x] **Variables:** `catalog_name` (default `main`) and `schema_name` (default `finance_lakehouse`).
-- [x] **Deploy-time schema resource** `resources.schemas.finance_lakehouse` so `bundle deploy` doesn't fail when schema is absent. Catalog still must pre-exist. WARNING: `bundle destroy` drops the schema and all tables — noted inline.
+- [x] ~~Deploy-time schema resource~~ **REMOVED.** The resource caused a `cannot create schema: already exists` conflict on prod deploy. Both target workspaces already have `main.finance_lakehouse`, and owning it in Terraform also means `bundle destroy` would drop the schema and every table inside it. `00_create_catalog` notebook still does `CREATE SCHEMA IF NOT EXISTS` as a safety net for fresh workspaces.
 - [x] **Pipeline configuration:** each pipeline declares `configuration: demo.catalog / demo.schema` so DLT code can read via `spark.conf.get()`.
 - [x] **Notebook base_parameters:** every notebook task in `fin_demo_gen_fake_data` (and the `gen_fin_demo_cat_schema` task in `build_finance_lakehouse`) passes `catalog` + `schema`.
 - [x] **Notebook widget reads:** all 13 generation notebooks + both schema-create notebooks now pull `catalog` / `schema` via `dbutils.widgets.get()` with `'main'` / `'finance_lakehouse'` fallbacks for interactive runs.

@@ -9,9 +9,9 @@ include:
 
 # ---------------------------------------------------------------------------
 # Variables — override per target below or at CLI with `--var catalog_name=…`.
-# The catalog MUST exist before `bundle deploy` (Databricks catalog creation
-# usually requires privileges the bundle doesn't have). The schema is created
-# by the bundle itself via resources.schemas.finance_lakehouse.
+# Both the catalog AND the schema must exist before `bundle deploy`. The
+# `00_create_catalog` notebook runs `CREATE SCHEMA IF NOT EXISTS` as a safety
+# net for fresh workspaces — run the data-gen job once before the build job.
 # ---------------------------------------------------------------------------
 variables:
   catalog_name:
@@ -22,16 +22,11 @@ variables:
     default: "finance_lakehouse"
 
 resources:
-  # Ensures the schema exists at `bundle deploy` time, before any pipelines are
-  # registered against it. Safe to leave across re-deploys (CREATE IF NOT EXISTS
-  # semantics). WARNING: `bundle destroy` will drop this schema and ALL tables
-  # inside it — do not destroy against a shared workspace.
-  schemas:
-    finance_lakehouse:
-      catalog_name: ${var.catalog_name}
-      name: ${var.schema_name}
-      comment: "Finance demo ecosystem — managed by the demo-finance-ecosystem bundle"
-
+  # Schema creation is intentionally NOT managed by the bundle — the workspaces
+  # this bundle deploys to already have `main.finance_lakehouse`, and owning it
+  # in Terraform means `bundle destroy` would drop the schema and every table
+  # inside it. The `00_create_catalog` notebook handles `CREATE SCHEMA IF NOT
+  # EXISTS` as a safety net for any fresh workspace.
   pipelines:
     load_accounting_data:
         name: load_accounting_data
